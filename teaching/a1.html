@@ -23,12 +23,12 @@ p { margin: 0 0 10px; }
 ul, ol { margin: 0 0 10px; padding-left: 28px; }
 a { color: #428bca; text-decoration: none; } a:hover { text-decoration: underline; }
 hr { border: 0; border-top: 1px solid #eee; margin: 20px 0; }
-code { padding: 2px 4px; font-family: Menlo, Monaco, Consolas, "Courier New", monospace; font-size: 90%;
-       color: #c7254e; background: #f9f2f4; border-radius: 4px; }
+code { padding: 1.5px 4px; font-family: Menlo, Monaco, Consolas, "Courier New", monospace; font-size: 88%;
+       color: #9e2443; background: #f8f5f6; border: 1px solid #efe7e9; border-radius: 4px; }
 pre { margin: 0 0 10px; padding: 9.5px; overflow: auto; font-size: 13px; line-height: 1.42857;
       color: #e0e2e4; background: #293134; border: 1px solid #ccc; border-radius: 4px;
       scrollbar-width: thin; scrollbar-color: #66747b #293134; }
-pre code { padding: 0; font-size: inherit; color: inherit; background: none; white-space: pre; }
+pre code { padding: 0; font-size: inherit; color: inherit; background: none; border: none; white-space: pre; }
 blockquote { margin: 0 0 20px; padding: 10px 20px; font-size: 15px; border-left: 5px solid #eee; background: #fafafa; }
 blockquote > :last-child { margin-bottom: 0; }
 blockquote pre { font-size: 13px; }
@@ -85,13 +85,13 @@ td code { white-space: nowrap; }
 <h1>COS568 Assignment 1: GPU Measurement and Profiling <small>due TBD</small></h1>
 <hr>
 <h2 id="introduction">Introduction</h2>
-<p>In this course you will profile, fine-tune, and serve a mixture-of-experts (MoE) language model, <a href="https://huggingface.co/allenai/OLMoE-1B-7B-0924">OLMoE-1B-7B</a> (<code>6.9B</code> total parameters, <code>1.3B</code> active per token), on the <code>neuronic</code> GPU cluster. All three assignments build on one shared repository:</p>
+<p>In this course you will profile, post-train, and serve a mixture-of-experts (MoE) language model, <a href="https://huggingface.co/allenai/OLMoE-1B-7B-0924">OLMoE-1B-7B</a> (6.9B total parameters, 1.3B active per token), on the <strong>neuronic</strong> GPU cluster. All three assignments build on one shared repository:</p>
 <table>
 <thead><tr><th>Assignment</th><th>Topic</th><th>GPUs</th></tr></thead>
 <tbody>
 <tr><td><strong>1</strong></td><td>GPU environment, measurement, profiling, and forward/backward anatomy</td><td>1</td></tr>
-<tr><td><strong>2</strong></td><td>Training: memory optimization, data &amp; expert parallelism, and coding-agent fine-tuning</td><td>1–8</td></tr>
-<tr><td><strong>3</strong></td><td>High-throughput inference and serving</td><td>1–8</td></tr>
+<tr><td><strong>2</strong></td><td>Training: memory optimization, data &amp; expert parallelism, and coding-agent post-training</td><td>1–4</td></tr>
+<tr><td><strong>3</strong></td><td>Inference: High-throughput offline serving for efficient rollouts and evaluation</td><td>1–4</td></tr>
 </tbody>
 </table>
 <p>Assignment 1 introduces the cluster workflow, GPU timing, the roofline model, NVIDIA Nsight Systems, and what actually executes during a forward and backward pass of OLMoE. You implement small measurement and analytical utilities, add NVTX annotations, run profiling experiments, and explain the results.</p>
@@ -103,10 +103,10 @@ td code { white-space: nowrap; }
 </ol>
 <h3 id="software-setup">Software Setup</h3>
 <p>You will work on the <strong>neuronic</strong> cluster (32 nodes, 8 NVIDIA L40 44.4 GiB GPUs per node). Use the login node only for editing files and submitting jobs; run all GPU work on compute nodes via Slurm (<code>make</code> handles this automatically).</p>
-<p>Clone the course repository on <code>neuronic</code>:</p>
+<p>Clone the course repository on neuronic:</p>
 <pre><code class="lang-sh">$ git clone https://github.com/als244/cos568_spr27.git
 $ cd cos568_spr27</code></pre>
-<p>Do not publish your solutions or create public forks. Future assignments and updates arrive as new commits; commit your work and run <code>git pull --no-rebase --no-edit</code> to pull them.</p>
+<p>Do not publish your solutions or create public forks. Future assignments live on their own dedicated branches (e.g., <code>git clone -b a2 ...</code>), so keep your Assignment 1 checkout separate.</p>
 <p>All <code>make</code> targets automatically load the shared read-only environment (Python 3.12, PyTorch 2.13, Nsight Systems) and point to the shared OLMoE checkpoint. Do not <code>pip install</code> packages or download model weights into your home directory (16 GB quota; the checkpoint is 13.8 GB).</p>
 <h3 id="codebase-overview">Codebase Overview</h3>
 <pre><code class="lang-text">core/               shared systems library across A1-A3 (model-agnostic)
@@ -119,12 +119,12 @@ a1/                 Assignment 1 scripts and deliverables
   answers.md        your written answers
   *.py, nsys.sh     provided measurement and profiling scripts
 grade/              public autograder tests (do not modify)</code></pre>
-<p>Read <code>core/data.py</code> and <code>models/olmoe/model.py</code> (~250 lines total) before starting. One convention holds throughout the repository: <strong>tensors are flat, with no padding</strong>. Sequences in a micro-batch are concatenated into <code>tokens: [T]</code> and <code>x: [T, D]</code> (<code>D = 2048</code>), with a <code>Seqs</code> descriptor holding <code>cu_seqlens</code> (cumulative sequence boundaries) and <code>max_seqlen</code>. Attention uses FlashAttention's variable-length kernel (<code>torch.nn.attention.varlen.varlen_attn</code>), and MoE routing operates per token.</p>
+<p>Read <code>core/data.py</code> and <code>models/olmoe/model.py</code> (~250 lines total) before starting. One convention holds throughout the repository: <strong>tensors are flat, with no padding</strong>. Sequences in a micro-batch are concatenated into <code>tokens</code> <code>[T]</code> and <code>x</code> <code>[T, D]</code> (D = 2048), with a <code>Seqs</code> descriptor holding <code>cu_seqlens</code> (cumulative sequence boundaries) and <code>max_seqlen</code>. Attention uses FlashAttention's variable-length kernel (<code>torch.nn.attention.varlen.varlen_attn</code>), and MoE routing operates per token.</p>
 <blockquote class="exercise" id="exercise-1">
 <p><strong>Exercise 1.</strong> Verify your cluster setup and inspect the baseline test output:</p>
 <ol>
 <li>Run <code>make check</code> and confirm every line reports <code>[ok]</code>.</li>
-<li>Run <code>make test</code>. The <code>Setup</code> tests (which check <code>models/olmoe/model.py</code> against HuggingFace on variable-length sequences) should pass; all exercise tests should fail with <code>NotImplementedError</code> or missing outputs.</li>
+<li>Run <code>make test</code>. The Setup tests (which check <code>models/olmoe/model.py</code> against HuggingFace on variable-length sequences) should pass; all exercise tests should fail with <code>NotImplementedError</code> or missing outputs.</li>
 <li>Open an interactive GPU shell (<code>make gpu-shell</code>), run <code>python a1/hello.py "The capital of France is"</code> (or your own prompt), and <code>exit</code> when done.</li>
 </ol>
 </blockquote>
@@ -149,7 +149,7 @@ grade/              public autograder tests (do not modify)</code></pre>
 <blockquote class="exercise" id="exercise-2">
 <p><strong>Exercise 2.</strong> Implement <code>cuda_time(fn, warmup=3, iters=10)</code> in <code>core/prof.py</code>.</p>
 <ul>
-<li>Run <code>fn()</code> <code>warmup</code> times untimed, then <code>iters</code> times timed with CUDA events.</li>
+<li>Run <code>fn()</code> for <code>warmup</code> untimed iterations, then <code>iters</code> timed iterations with CUDA events.</li>
 <li>Return a list of <code>iters</code> GPU durations in milliseconds. <code>fn</code> must be called exactly <code>warmup + iters</code> times, and <code>cuda_time</code> must not return until all GPU work completes.</li>
 <li>Verify with <code>make test E=2</code>.</li>
 </ul>
@@ -157,16 +157,16 @@ grade/              public autograder tests (do not modify)</code></pre>
 <h3 id="the-roofline-model">The Roofline Model</h3>
 <p>A GPU provides three primary resources:</p>
 <ul>
-<li><strong>Compute throughput:</strong> peak bf16 tensor-core rate (<code>181.05 TFLOP/s</code> on an L40).</li>
-<li><strong>Memory bandwidth:</strong> peak GDDR6 bandwidth (<code>864 GB/s</code> on an L40).</li>
-<li><strong>Memory capacity:</strong> total device memory (<code>44.4 GiB</code> usable on an L40).</li>
+<li><strong>Compute throughput:</strong> peak bf16 tensor-core rate (181.05 TFLOP/s on an L40).</li>
+<li><strong>Memory bandwidth:</strong> peak GDDR6 bandwidth (864 GB/s on an L40).</li>
+<li><strong>Memory capacity:</strong> total device memory (44.4 GiB usable on an L40).</li>
 </ul>
-<p>For a kernel performing <code>F</code> FLOPs and transferring at least <code>B</code> bytes between device memory and the compute units, the <strong>arithmetic intensity</strong> is <code>I = F / B</code> (FLOPs/byte). Its achievable throughput is bounded by:</p>
+<p>For a kernel performing F FLOPs and transferring at least B bytes between device memory and the compute units, the <strong>arithmetic intensity</strong> is I = F / B (FLOPs/byte). Its achievable throughput is bounded by:</p>
 <pre><code class="lang-text">TFLOP/s &lt;= min(peak_compute, intensity * peak_bandwidth)</code></pre>
-<p>The <strong>ridge point</strong> where both bounds meet is <code>181.05e12 / 864e9 = 209.5</code> FLOPs/byte. Below the ridge point a kernel is <strong>memory-bound</strong>; above it, <strong>compute-bound</strong>. For a bf16 matrix multiplication <code>C = A @ B</code> with <code>A: [m, k]</code> and <code>B: [k, n]</code> (2 bytes/element):</p>
+<p>The <strong>ridge point</strong> where both bounds meet is 181.05e12 / 864e9 = 209.5 FLOPs/byte. Below the ridge point a kernel is <strong>memory-bound</strong>; above it, <strong>compute-bound</strong>. For a bf16 matrix multiplication C = A @ B with A [m, k] and B [k, n] (2 bytes/element):</p>
 <ul>
-<li><code>F = 2 * m * k * n</code> FLOPs</li>
-<li><code>B = 2 * (m * k + k * n + m * n)</code> minimum bytes (read <code>A</code>, read <code>B</code>, write <code>C</code>)</li>
+<li>F = 2 * m * k * n FLOPs</li>
+<li>B = 2 * (m * k + k * n + m * n) minimum bytes (read A, read B, write C)</li>
 </ul>
 <p>When a kernel is tiny, a third regime appears that the roofline does not capture: <strong>launch-overhead-bound</strong>, where the CPU cannot enqueue kernels fast enough to keep the GPU busy.</p>
 <blockquote class="exercise" id="exercise-3">
@@ -175,9 +175,9 @@ grade/              public autograder tests (do not modify)</code></pre>
 <h3 id="measuring-gemms-memory-ops-and-hardware-counters">Measuring GEMMs, Memory Ops, and Hardware Counters</h3>
 <p>Three scripts in <code>a1/</code> measure these regimes on the L40:</p>
 <ul>
-<li><code>a1/bench_gemm.py</code> sweeps <code>M</code> from 1 to 32,768 across every GEMM shape in OLMoE, writes <code>results/a1/gemm.csv</code> and <code>results/a1/roofline.png</code>, and then runs a 60-second sustained large GEMM logging TFLOP/s, clock frequency, power, and temperature to <code>results/a1/gemm_sustained.csv</code>.</li>
+<li><code>a1/bench_gemm.py</code> sweeps M from 1 to 32,768 across every GEMM shape in OLMoE, writes <code>results/a1/gemm.csv</code> and <code>results/a1/roofline.png</code>, and then runs a 60-second sustained large GEMM logging TFLOP/s, clock frequency, power, and temperature to <code>results/a1/gemm_sustained.csv</code>.</li>
 <li><code>a1/regimes.py</code> runs three representative workloads (a large GEMM, a 1 GiB tensor add, and a small GEMM) while sampling NVML hardware counters (<code>GpuMonitor</code> in <code>core/prof.py</code>) for SM utilization, memory utilization, clock, and power.</li>
-<li><code>a1/bench_ops.py</code> benchmarks memory-bound elementwise operations (copy, add, <code>silu(x) * y</code>, RMSNorm) from 0.1 MB to several GB, writing <code>results/a1/ops.csv</code> and <code>results/a1/ops.png</code>.</li>
+<li><code>a1/bench_ops.py</code> benchmarks memory-bound elementwise operations (copy, add, SiLU-multiply, RMSNorm) from 0.1 MB to several GB, writing <code>results/a1/ops.csv</code> and <code>results/a1/ops.png</code>.</li>
 </ul>
 <blockquote class="exercise" id="exercise-4">
 <p><strong>Exercise 4.</strong> In a GPU shell, run:</p>
@@ -189,7 +189,7 @@ python a1/bench_ops.py</code></pre>
 <blockquote class="question" id="question-1">
 <p><strong>Question 1.</strong> Answer in <code>a1/answers.md</code> citing numbers from your runs:</p>
 <ul>
-<li><strong>(a)</strong> At <code>M = 64</code>, <code>lm_head</code> and an expert's <code>gate_proj</code> have nearly identical arithmetic intensity and roofline bounds. How close does each get to the roofline, and what limits each one?</li>
+<li><strong>(a)</strong> At M = 64, <code>lm_head</code> and an expert's <code>gate_proj</code> have nearly identical arithmetic intensity and roofline bounds. How close does each get to the roofline, and what limits each one?</li>
 <li><strong>(b)</strong> In <code>gemm_sustained.csv</code> and <code>regimes.py</code>, a large GEMM starts much faster than its steady-state rate and continues drifting over a minute. What hardware limits cause the initial drop and the slower drift, and what does this imply for short vs. long GPU benchmarks?</li>
 <li><strong>(c)</strong> In <code>ops.png</code>, achieved bandwidth exceeds the 864 GB/s device memory ceiling for certain tensor sizes. Which sizes, and why is this possible?</li>
 </ul>
@@ -197,19 +197,19 @@ python a1/bench_ops.py</code></pre>
 <p>---</p>
 <h2 id="part-2-profiling-a-forward-pass">Part 2: Profiling a Forward Pass</h2>
 <h3 id="olmoe-architecture-in-numbers">OLMoE Architecture in Numbers</h3>
-<p>OLMoE-1B-7B has 16 transformer blocks (<code>D = 2048</code>). Each block contains:</p>
+<p>OLMoE-1B-7B has 16 transformer blocks (D = 2048). Each block contains:</p>
 <ul>
-<li><strong>Attention:</strong> four <code>2048 x 2048</code> projections (<code>q</code>, <code>k</code>, <code>v</code>, <code>o</code>) with QK-Norm and RoPE (<code>16.8M</code> params/layer).</li>
-<li><strong>MoE FFN:</strong> a linear router (<code>2048 -&gt; 64</code>) selecting the top <code>k = 8</code> of <code>E = 64</code> SwiGLU experts. Each expert has three matrices (<code>gate_proj</code>, <code>up_proj</code>: <code>2048 x 1024</code>; <code>down_proj</code>: <code>1024 x 2048</code>), totaling <code>402.7M</code> expert params/layer.</li>
-<li><strong>Embedding &amp; <code>lm_head</code>:</strong> two untied <code>50304 x 2048</code> tables (<code>206.0M</code> params total).</li>
+<li><strong>Attention:</strong> four 2048 × 2048 projections (q, k, v, o) with QK-Norm and RoPE (16.8M params/layer).</li>
+<li><strong>MoE FFN:</strong> a linear router (2048 → 64) selecting the top k = 8 of E = 64 SwiGLU experts. Each expert has three matrices (<code>gate_proj</code>, <code>up_proj</code>: 2048 × 1024; <code>down_proj</code>: 1024 × 2048), totaling 402.7M expert params/layer.</li>
+<li><strong>Embedding &amp; <code>lm_head</code>:</strong> two untied 50,304 × 2048 tables (206.0M params total).</li>
 </ul>
-<p>Altogether, 96% of a layer's parameters live in experts, while each token touches only 8/64 of them (<code>6.92B</code> total vs. <code>1.18B</code> active multiply parameters).</p>
+<p>Altogether, 96% of a layer's parameters live in experts, while each token touches only 8/64 of them (6.92B total vs. 1.18B active multiply parameters).</p>
 <blockquote class="exercise" id="exercise-5">
 <p><strong>Exercise 5.</strong> Implement <code>param_count</code>, <code>active_params</code>, <code>flops_per_token</code>, <code>rows_per_expert</code>, and <code>forward_floor_ms</code> in <code>a1/roofline.py</code>. Read the docstrings for the exact conventions (attention FLOPs, excluding the indexed embedding table from memory bytes). Verify with <code>make test E=5</code>.</p>
 </blockquote>
-<p>Evaluate <code>forward_floor_ms</code> for two forward passes of OLMoE-1B-7B: <code>1 x 512</code> tokens (<code>fwd_small</code>) and <code>32 x 512</code> tokens (<code>fwd_large</code>). Keep both <code>(compute_ms, memory_ms)</code> pairs for Question 2.</p>
+<p>Evaluate <code>forward_floor_ms</code> for two forward passes of OLMoE-1B-7B: 1 × 512 tokens (<code>fwd_small</code>) and 32 × 512 tokens (<code>fwd_large</code>). Keep both <code>(compute_ms, memory_ms)</code> pairs for Question 2.</p>
 <h3 id="nsight-systems-and-nvtx-ranges">Nsight Systems and NVTX Ranges</h3>
-<p><strong>Nsight Systems (<code>nsys</code>)</strong> captures a unified timeline of CPU CUDA API calls, GPU kernel executions, and user-defined <strong>NVTX ranges</strong> (<code>torch.cuda.nvtx.range_push</code> / <code>range_pop</code>). Because kernels execute asynchronously after the CPU enqueues them, an NVTX range marks a <em>CPU</em> interval; Nsight's <code>nvtx_gpu_proj_trace</code> report <strong>projects</strong> each range onto the GPU timeline as the span of all kernels launched inside it.</p>
+<p><strong>Nsight Systems</strong> (<code>nsys</code>) captures a unified timeline of CPU CUDA API calls, GPU kernel executions, and user-defined <strong>NVTX ranges</strong> (<code>torch.cuda.nvtx.range_push</code> / <code>range_pop</code>). Because kernels execute asynchronously after the CPU enqueues them, an NVTX range marks a <em>CPU</em> interval; Nsight's <code>nvtx_gpu_proj_trace</code> report <strong>projects</strong> each range onto the GPU timeline as the span of all kernels launched inside it.</p>
 <p><code>core/prof.py</code> provides a <code>with nvtx("name"):</code> context manager that wraps <code>torch.cuda.nvtx.range_push</code> / <code>range_pop</code>. <code>models/olmoe/model.py</code> already marks <code>router</code> and <code>experts</code> inside each MoE layer, and <code>core/train.py</code> marks <code>forward</code>, <code>backward</code>, and <code>optimizer</code>.</p>
 <blockquote class="exercise" id="exercise-6">
 <p><strong>Exercise 6.</strong> Add <code>with nvtx(...):</code> annotations directly in <code>models/olmoe/model.py</code> so Nsight attributes time to each major component of a forward pass:</p>
@@ -221,7 +221,7 @@ python a1/bench_ops.py</code></pre>
 </blockquote>
 <p>The wrapper script <code>a1/nsys.sh NAME [profile_step.py args...]</code> runs <code>nsys profile</code> using <code>--capture-range=cudaProfilerApi</code> (recording only two steady-state steps after warm-up) and exports:</p>
 <ul>
-<li><code>reports/a1/NAME.nsys-rep</code> — timeline file (copy to your laptop and open in the free <a href="https://developer.nvidia.com/nsight-systems">Nsight Systems GUI</a> v2026.2+). In the GUI, click and expand the <strong><code>CUDA HW</code></strong> row/tab to inspect the GPU streams—these streams are annotated directly with the NVTX ranges showing when the GPU itself was executing each region, alongside the CPU threads that launched the kernels.</li>
+<li><code>reports/a1/NAME.nsys-rep</code> — timeline file (copy to your laptop and open in the free <a href="https://developer.nvidia.com/nsight-systems">Nsight Systems GUI</a> v2026.2+). In the GUI, click and expand the <strong>CUDA HW</strong> row/tab to inspect the GPU streams—these streams are annotated directly with the NVTX ranges showing when the GPU itself was executing each region, alongside the CPU threads that launched the kernels.</li>
 <li><code>results/a1/NAME_ranges.csv</code> — aggregated GPU ms/step, instances, and GPU op counts per NVTX range</li>
 <li><code>results/a1/NAME_cuda_gpu_kern_sum.csv</code> — GPU time grouped by CUDA kernel name</li>
 <li><code>results/a1/NAME_cuda_api_sum.csv</code> — CPU time grouped by CUDA runtime API call</li>
@@ -237,8 +237,8 @@ a1/nsys.sh fwd_small_naive --micro-batch-size 1  --seqlen 512 --moe-impl naive</
 <blockquote class="question" id="question-2">
 <p><strong>Question 2.</strong> Answer in <code>a1/answers.md</code> citing numbers from your CSVs and/or Nsight timeline:</p>
 <ul>
-<li><strong>(a)</strong> Fill in the forward breakdown table (<code>attention</code>, <code>experts</code>, <code>router</code>, <code>norms</code>, <code>lm_head</code>, total pass, and your two <code>forward_floor_ms</code> bounds) for <code>fwd_small</code> and <code>fwd_large</code>.</li>
-<li><strong>(b)</strong> Which regime from Part 1 is each pass in? For <code>fwd_small</code>, use <code>GPU ops</code> and the kernel summary to estimate the average time per kernel and explain the gap to the roofline floor.</li>
+<li><strong>(a)</strong> Fill in the forward breakdown table (attention, experts, router, norms, <code>lm_head</code>, total pass, and your two <code>forward_floor_ms</code> bounds) for <code>fwd_small</code> and <code>fwd_large</code>.</li>
+<li><strong>(b)</strong> Which regime from Part 1 is each pass in? For <code>fwd_small</code>, use GPU ops and the kernel summary to estimate the average time per kernel and explain the gap to the roofline floor.</li>
 <li><strong>(c)</strong> Why does Nsight capture noticeably slow down <code>fwd_small</code> relative to its pre-capture timing, while <code>fwd_large</code> is barely affected?</li>
 <li><strong>(d)</strong> How much slower is <code>fwd_small_naive</code> than <code>fwd_small</code>? Identify the CUDA API call in <code>cuda_api_sum</code> responsible, how many times per layer it fires, and the exact line of <code>models/olmoe/model.py</code> that triggers it.</li>
 </ul>
@@ -249,15 +249,15 @@ a1/nsys.sh fwd_small_naive --micro-batch-size 1  --seqlen 512 --moe-impl naive</
 <ol>
 <li><strong>Forward:</strong> computes the loss while saving intermediate activations for autograd.</li>
 <li><strong>Backward:</strong> computes parameter gradients via reverse-mode autodiff.</li>
-<li><strong>Optimizer (<code>AdamW</code>):</strong> reads weights, gradients, and two moments, and writes updated weights and moments.</li>
+<li><strong>Optimizer (AdamW):</strong> reads weights, gradients, and two moments, and writes updated weights and moments.</li>
 </ol>
-<p>In this assignment all training state (weights, gradients, two AdamW moments) is held in bf16 (8 bytes/parameter). For all 16 layers that totals <code>51.5 GiB</code> before any activations—exceeding one 44.4 GiB L40. We will solve fitting and scaling the full 16-layer model in Assignment 2; here we profile the first <strong>4 layers</strong> (<code>--layers 4</code>, <code>1.9B</code> params) with random weights and tokens so the step fits comfortably on one GPU.</p>
+<p>In this assignment all training state (weights, gradients, two AdamW moments) is held in bf16 (8 bytes/parameter). For all 16 layers that totals 51.5 GiB before any activations—exceeding one 44.4 GiB L40. We will solve fitting and scaling the full 16-layer model in Assignment 2; here we profile the first <strong>4 layers</strong> (<code>--layers 4</code>, 1.9B params) with random weights and tokens so the step fits comfortably on one GPU.</p>
 <h3 id="timing-the-phases-of-a-training-step">Timing the Phases of a Training Step</h3>
-<p>Inside <code>train_step</code>, you can measure the exact GPU time spent in <code>forward</code>, <code>backward</code>, and <code>optimizer</code> without adding mid-step synchronization stalls by recording four CUDA events at the phase boundaries (<code>e0 -&gt; forward -&gt; e1 -&gt; backward -&gt; e2 -&gt; optimizer -&gt; e3</code>), synchronizing once after all timed steps, and computing the elapsed times between consecutive events.</p>
+<p>Inside <code>train_step</code>, you can measure the exact GPU time spent in forward, backward, and optimizer without adding mid-step synchronization stalls by recording four CUDA events at the phase boundaries (e0 → forward → e1 → backward → e2 → optimizer → e3), synchronizing once after all timed steps, and computing the elapsed times between consecutive events.</p>
 <blockquote class="exercise" id="exercise-8">
 <p><strong>Exercise 8.</strong> Implement <code>phase_times(model, opt, micro_batch, warmup=2, iters=5)</code> in <code>core/train.py</code>.</p>
 <ul>
-<li>Run <code>warmup</code> untimed training steps, then <code>iters</code> timed steps recording CUDA events around <code>forward</code>, <code>backward</code>, and <code>optimizer</code> (do not synchronize mid-step).</li>
+<li>Run <code>warmup</code> untimed training steps, then <code>iters</code> timed steps recording CUDA events around forward, backward, and optimizer (do not synchronize mid-step).</li>
 <li>Return <code>{"forward": ms, "backward": ms, "optimizer": ms}</code> as the median GPU time in milliseconds for each phase across the <code>iters</code> steps.</li>
 <li>Verify with <code>make test E=8</code>.</li>
 </ul>
@@ -267,22 +267,22 @@ a1/nsys.sh fwd_small_naive --micro-batch-size 1  --seqlen 512 --moe-impl naive</
 </blockquote>
 <h3 id="profiling-a-training-step-and-memory-timeline">Profiling a Training Step and Memory Timeline</h3>
 <blockquote class="exercise" id="exercise-10">
-<p><strong>Exercise 10.</strong> Run the phase breakdown and Nsight training recordings (4 layers, <code>4 x 2048</code> tokens):</p>
+<p><strong>Exercise 10.</strong> Run the phase breakdown and Nsight training recordings (4 layers, 4 × 2048 tokens):</p>
 <pre><code class="lang-sh">python a1/stages.py --layers 4 --micro-batch-size 4 --seqlen 2048
 a1/nsys.sh train       --mode train --layers 4 --micro-batch-size 4 --seqlen 2048 --memory-snapshot train
 a1/nsys.sh train_naive --mode train --layers 4 --micro-batch-size 4 --seqlen 2048 --moe-impl naive --steps 1</code></pre>
-<p>Open <code>reports/a1/train.nsys-rep</code> in Nsight Systems (expand <strong><code>CUDA HW</code></strong> to view the GPU stream timeline) and load <code>reports/a1/train.pickle</code> in <a href="https://pytorch.org/memory_viz">https://pytorch.org/memory_viz</a> to inspect tensor allocations over time. Verify outputs with <code>make test E=10</code>.</p>
+<p>Open <code>reports/a1/train.nsys-rep</code> in Nsight Systems (expand <strong>CUDA HW</strong> to view the GPU stream timeline) and load <code>reports/a1/train.pickle</code> in <a href="https://pytorch.org/memory_viz">https://pytorch.org/memory_viz</a> to inspect tensor allocations over time. Verify outputs with <code>make test E=10</code>.</p>
 </blockquote>
 <blockquote class="question" id="question-3">
 <p><strong>Question 3.</strong> Using <code>results/a1/stages.csv</code> and <code>train_ranges.csv</code>:</p>
 <ul>
-<li><strong>(a)</strong> What is the ratio of <code>backward</code> to <code>forward</code> time across the step, and why does backward cost roughly 2x forward in matrix-multiply FLOPs? Then use <code>train_ranges.csv</code> to compare one transformer layer (<code>layers.* / 4</code>) against the fixed head + loss overhead (<code>forward - layers.* - embed</code>): what share of the 4-layer forward pass is the head + loss, and how does that share (and MFU) change when scaling to the full 16-layer model?</li>
-<li><strong>(b)</strong> Compare the measured optimizer time against <code>optimizer_floor_ms</code>. What fraction of the step does the optimizer take at <code>8,192</code> tokens, and roughly what fraction would it take at <code>512</code> tokens? Why does an MoE spend a larger share of a step in the optimizer than a dense model with the same active FLOPs/token?</li>
-<li><strong>(c)</strong> In <code>train_ranges.csv</code>, the <code>backward</code> NVTX range reports almost no GPU time even though backward is most of the step. Where did its kernels go (check which CPU thread launches them in Nsight and inspect the <code>CUDA HW</code> stream), and what does this mean for timing backward passes with NVTX?</li>
+<li><strong>(a)</strong> What is the ratio of backward to forward time across the step, and why does backward cost roughly 2× forward in matrix-multiply FLOPs? Then use <code>train_ranges.csv</code> to compare one transformer layer (<code>layers.* / 4</code>) against the fixed head + loss overhead (<code>forward - layers.* - embed</code>): what share of the 4-layer forward pass is the head + loss, and how does that share (and MFU) change when scaling to the full 16-layer model?</li>
+<li><strong>(b)</strong> Compare the measured optimizer time against <code>optimizer_floor_ms</code>. What fraction of the step does the optimizer take at 8,192 tokens, and roughly what fraction would it take at 512 tokens? Why does an MoE spend a larger share of a step in the optimizer than a dense model with the same active FLOPs/token?</li>
+<li><strong>(c)</strong> In <code>train_ranges.csv</code>, the <code>backward</code> NVTX range reports almost no GPU time even though backward is most of the step. Where did its kernels go (check which CPU thread launches them in Nsight and inspect the <strong>CUDA HW</strong> stream), and what does this mean for timing backward passes with NVTX?</li>
 </ul>
 </blockquote>
 <blockquote class="question" id="question-4">
-<p><strong>Question 4.</strong> Using <code>reports/a1/train.pickle</code> (<code>memory_viz</code>) and <code>train_naive_cuda_gpu_kern_sum.csv</code>:</p>
+<p><strong>Question 4.</strong> Using <code>reports/a1/train.pickle</code> (in <code>memory_viz</code>) and <code>train_naive_cuda_gpu_kern_sum.csv</code>:</p>
 <ul>
 <li><strong>(a)</strong> Describe the shape of allocated GPU memory over one training step in <code>memory_viz</code>. Where does peak memory occur, how much is static training state vs. activations, and which tensors dominate the peak?</li>
 <li><strong>(b)</strong> How much slower is <code>train_naive</code> in the backward pass compared to <code>train</code>? Identify the dominant kernels in <code>train_naive_cuda_gpu_kern_sum.csv</code>, explain what expression in <code>_experts_naive</code> creates them, and why <code>_experts_grouped</code> avoids them.</li>
@@ -301,7 +301,6 @@ a1/nsys.sh train_naive --mode train --layers 4 --micro-batch-size 4 --seqlen 204
 <ol>
 <li><strong>Fix <code>_experts_naive</code> backward:</strong> Eliminate the backward blowup in <code>_experts_naive</code> with a 1–2 line change and report the kernel summary before and after.</li>
 <li><strong>Speed up <code>fwd_small</code>:</strong> Close the gap between <code>fwd_small</code> and its roofline floor (e.g., <code>torch.compile</code>, fused norms, or padded batched matmul) and report the speedup and kernel count reduction.</li>
-<li><strong>Reduce <code>lm_head</code> peak memory:</strong> <code>lm_head</code> materializes large <code>[T, vocab]</code> tensors during forward/backward. Compute the exact same cross-entropy loss with lower peak memory and show the <code>memory_viz</code> snapshot before and after.</li>
 </ol>
 </div>
 </div>

@@ -1,0 +1,455 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>COS568 Assignment 2</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<style>
+* { box-sizing: border-box; }
+body { margin: 0; padding-bottom: 40px; font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
+       font-size: 14px; line-height: 1.42857; color: #333; background: #fff; }
+.container { max-width: 1170px; margin: 0 auto; padding: 0 15px; }
+.row { display: flex; align-items: flex-start; gap: 30px; }
+.sidebar { flex: 0 0 23%; position: sticky; top: 30px; max-height: 90vh; overflow-y: auto; }
+.sidebar ul { list-style: none; margin: 0; padding: 0; }
+.sidebar ul ul { padding-left: 14px; font-size: 12.5px; }
+.sidebar li a { display: block; padding: 3px 0; color: #767676; }
+.sidebar li a:hover { color: #563d7c; text-decoration: none; }
+.content { flex: 1 1 0; min-width: 0; }
+h1, h2, h3, h4 { font-weight: 500; line-height: 1.1; margin: 20px 0 10px; }
+h1 { font-size: 36px; } h2 { font-size: 30px; } h3 { font-size: 24px; } h4 { font-size: 18px; }
+h1 small { font-size: 65%; font-weight: normal; color: #777; }
+p { margin: 0 0 10px; }
+ul, ol { margin: 0 0 10px; padding-left: 28px; }
+a { color: #428bca; text-decoration: none; } a:hover { text-decoration: underline; }
+hr { border: 0; border-top: 1px solid #eee; margin: 20px 0; }
+code { padding: 1.5px 4px; font-family: Menlo, Monaco, Consolas, "Courier New", monospace; font-size: 88%;
+       color: #9e2443; background: #f8f5f6; border: 1px solid #efe7e9; border-radius: 4px; }
+pre { margin: 0 0 10px; padding: 9.5px; overflow: auto; font-size: 13px; line-height: 1.42857;
+      color: #e0e2e4; background: #293134; border: 1px solid #ccc; border-radius: 4px;
+      scrollbar-width: thin; scrollbar-color: #66747b #293134; }
+pre code { padding: 0; font-size: inherit; color: inherit; background: none; border: none; white-space: pre; }
+blockquote { margin: 0 0 20px; padding: 10px 20px; font-size: 15px; border-left: 5px solid #eee; background: #fafafa; }
+blockquote > :last-child { margin-bottom: 0; }
+blockquote pre { font-size: 13px; }
+blockquote.exercise, blockquote.coding { border-left-color: #428bca; }
+blockquote.experiment { border-left-color: #8e6bbf; }
+blockquote.question, blockquote.written { border-left-color: #5cb85c; }
+blockquote.challenge { border-left-color: #f0ad4e; }
+blockquote > p:first-child em { font-size: 13px; font-style: normal; color: #777; }
+table { margin: 0 0 20px; border-collapse: collapse; }
+th, td { padding: 8px; text-align: left; vertical-align: top; border-top: 1px solid #ddd; }
+th { border-top: 0; border-bottom: 2px solid #ddd; white-space: nowrap; }
+td code { white-space: nowrap; }
+@media (max-width: 991px) { .row { display: block; } .sidebar { position: static; max-height: none; } }
+@media print { .sidebar { display: none; } }
+</style>
+</head>
+<body>
+<div class="container">
+<div class="row">
+<div class="sidebar">
+<p><strong><a href="#">COS568</a> Assignment 2: Distributed Training and Coding-Agent Post-Training</strong><br>due TBD</p>
+<ul>
+<li><a href="#introduction">Introduction</a>
+<ul>
+<li><a href="#codebase-overview">Codebase Overview</a></li>
+<li><a href="#hand-in-procedure">Hand-In Procedure</a></li>
+</ul>
+</li>
+<li><a href="#part-1-single-gpu-sequence-packing-memory-techniques">Part 1: Single-GPU: Sequence Packing &amp; Memory Techniques</a>
+<ul>
+<li><a href="#sequence-packing-and-assistant-only-masked-loss">Sequence Packing and Assistant-Only Masked Loss</a></li>
+<li><a href="#exact-gradient-accumulation">Exact Gradient Accumulation</a></li>
+<li><a href="#micro-batch-sizing-activation-recomputation-and-chunked-loss">Micro-Batch Sizing, Activation Recomputation, and Chunked Loss</a></li>
+<li><a href="#cpu-optimizer-offloading">CPU Optimizer Offloading</a></li>
+</ul>
+</li>
+<li><a href="#part-2-standard-ddp-and-zero-stage-1">Part 2: Standard DDP and ZeRO Stage-1</a></li>
+<li><a href="#part-3-expert-parallelism-scaling-and-nsight-diagnosis">Part 3: Expert Parallelism, Scaling, and Nsight Diagnosis</a>
+<ul>
+<li><a href="#scaling-benchmarks-and-nsight-systems-traces">Scaling Benchmarks and Nsight Systems Traces</a></li>
+</ul>
+</li>
+<li><a href="#part-4-coding-agent-post-training-and-trace-investigation">Part 4: Coding-Agent Post-Training and Trace Investigation</a>
+<ul>
+<li><a href="#from-base-next-token-predictor-to-multi-turn-coding-agent">From Base Next-Token Predictor to Multi-Turn Coding Agent</a></li>
+<li><a href="#training-data-mix-and-prompt-masking">Training Data Mix and Prompt Masking</a></li>
+<li><a href="#evaluation-suite-and-benchmarks">Evaluation Suite and Benchmarks</a></li>
+<li><a href="#running-post-training-and-trace-investigation">Running Post-Training and Trace Investigation</a></li>
+</ul>
+</li>
+<li><a href="#optional-leaderboard-challenges">Optional Leaderboard Challenges</a>
+<ul>
+<li><a href="#rules-freedom">Rules &amp; Freedom</a></li>
+<li><a href="#required-execution-api-what-staff-runs">Required Execution API (What Staff Runs)</a></li>
+<li><a href="#staff-reference-recipes-baselines-4-nvidia-l40">Staff Reference Recipes &amp; Baselines (4× NVIDIA L40)</a></li>
+<li><a href="#how-to-submit-and-check-your-results">How to Submit and Check Your Results</a></li>
+</ul>
+</li>
+</ul>
+</div>
+<div class="content">
+<h1>COS568 Assignment 2: Distributed Training and Coding-Agent Post-Training <small>due TBD</small></h1>
+<hr>
+<h2 id="introduction">Introduction</h2>
+<p>In Assignment 1 you measured how a single NVIDIA L40 runs one operation, one forward pass, and one 4-layer training step of <a href="https://huggingface.co/allenai/OLMoE-1B-7B-0924">OLMoE-1B-7B</a> (6.92B total parameters, 1.3B active per token). Full 16-layer bf16 training requires 8 bytes/param × 6.92B = 51.6 GiB of static state (weights, gradients, and two AdamW moments)—exceeding one L40's 44.4 GiB VRAM before storing a single activation.</p>
+<p>In Assignment 2 you build the systems machinery needed to train full 16-layer OLMoE, scale it cleanly across 1–4 GPUs, diagnose communication and offload stalls in Nsight Systems, and use your own distributed trainer to post-train the base checkpoint into a <strong>mini coding agent</strong> on real multi-turn coding trajectories (coding_agent_v1):</p>
+<table>
+<thead><tr><th>Assignment</th><th>Topic</th><th>GPUs</th></tr></thead>
+<tbody>
+<tr><td><strong>1</strong></td><td>GPU environment, measurement, profiling, and forward/backward anatomy</td><td>1</td></tr>
+<tr><td><strong>2</strong></td><td>Training: memory optimization, data &amp; expert parallelism, and coding-agent post-training</td><td>1–4</td></tr>
+<tr><td><strong>3</strong></td><td>Inference: High-throughput offline serving for efficient rollouts and evaluation</td><td>1–4</td></tr>
+</tbody>
+</table>
+<p>The assignment has four parts:</p>
+<ol>
+<li><strong>Single-GPU: Sequence Packing &amp; Memory Techniques.</strong> Pack variable-length SFT conversations into fixed-size micro-batches (tail zero-padded to <code>microbatch_tokens</code>) with assistant-only masking, implement exact gradient accumulation, activation recomputation, and zero-recompute chunked cross-entropy loss, and offload AdamW states to CPU RAM so full 16-layer OLMoE trains on one L40.</li>
+<li><strong>Standard DDP and ZeRO Stage-1.</strong> Implement both standard DDP (<code>all_reduce</code>) and bucketed ZeRO-1 (<code>reduce_scatter_single</code> + local fused AdamW + <code>all_gather_single</code>), verifying they have identical math and total communication volume while ZeRO-1 shards optimizer state by W so all state stays on GPU.</li>
+<li><strong>Expert Parallelism, Scaling, and Nsight Inefficiency Diagnosis.</strong> Shard the 64 MoE experts across GPUs in an isolated <code>core/ep.py</code> module with manual token routing/sorting and differentiable <code>all_to_all_single</code> dispatch/combine, benchmark 1–4 GPU scaling, and diagnose exposed stalls in three steady-state Nsight Systems traces.</li>
+<li><strong>Coding-Agent Post-Training and Trace Investigation.</strong> Post-train OLMoE-1B-7B Base with your trainer, verify the exported HuggingFace checkpoint on Tool Calling, and inspect side-by-side trajectories across four coding-agent benchmarks in an interactive HTML trace viewer.</li>
+</ol>
+<h3 id="codebase-overview">Codebase Overview</h3>
+<p>Assignment 2 lives on its own dedicated <code>a2</code> branch with clean reference versions of Assignment 1's helpers already in place. Clone a fresh directory on neuronic so your Assignment 1 checkout stays untouched and you avoid merge conflicts:</p>
+<pre><code class="lang-sh">git clone -b a2 https://github.com/als244/cos568_spr27.git cos568_a2
+cd cos568_a2</code></pre>
+<p>New files for Assignment 2 are marked with <code>*</code>:</p>
+<pre><code class="lang-text">core/
+  data.py           SFTDataset, pack_sft (Ex. 1)
+  train.py          masked lm_loss, accumulated_step (Ex. 2), chunked_lm_loss (Ex. 3)
+  offload.py     *  CpuOffloadAdamW pinned CPU optimizer (Ex. 4)
+  dist.py        *  init_distributed, ddp_step (Ex. 5), Zero1Optimizer / zero1_step (Ex. 6)
+  ep.py          *  _AllToAll and ep_experts manual EP dispatch/combine (Ex. 7)
+models/olmoe/
+  model.py          activation recomputation (Ex. 3), compile_blocks(), EP expert sharding
+  load.py           EP-aware checkpoint loading and HuggingFace export
+a2/              *  Assignment 2 scripts and deliverables
+  bench_memory.py   Part 1 packing, recompute/compile, and offload sweeps
+  bench_moe_ep.py   single-MoE forward head-to-head: DP=4 vs. EP=4 across tokens/rank
+  bench_scaling.py  1–4 GPU full training scaling benchmark and scaling.png plot
+  nsys.sh           steady-state compiled Nsight Systems capture (steps 2..3)
+  finetune.py       distributed coding-agent SFT trainer with 4-bucket validation
+  challenge_speed.sh  optional Track 1 entry script (~1-1.5 min live step-speed leaderboard)
+  challenge.sh        optional Track 2 entry script (20-min post-deadline challenge)
+  answers.md        your written answers
+eval/            *  4-benchmark coding-agent eval harness and 3-way HTML trace viewer
+grade/test_a2.py *  public autograder tests (do not modify)</code></pre>
+<p>All A2 benchmarks and training runs keep <code>recompute=True</code>, zero-recompute <code>chunked_lm_loss</code>, and <code>torch.compile</code> (<code>model.compile_blocks()</code>) enabled by default—including during Nsight Systems capture (which records steady-state steps 2–3 after warm-up via <code>--capture-range=cudaProfilerApi</code>).</p>
+<p>Run tests with <code>make test A=2</code> (requests 2 GPUs automatically) or <code>make test A=2 E=&lt;n&gt;</code> for a single exercise. For 4-GPU experiments and post-training, open a 4-GPU shell (<code>make gpu-shell GPUS=4</code>) or submit a Slurm batch job (<code>sbatch --gres=gpu:4 slurm/job.sbatch ...</code>).</p>
+<h3 id="hand-in-procedure">Hand-In Procedure</h3>
+<table>
+<thead><tr><th>Deliverable</th><th>Files</th><th>Grading</th></tr></thead>
+<tbody>
+<tr><td>Code (Exercises 1–7)</td><td><code>core/data.py</code>, <code>core/train.py</code>, <code>models/olmoe/model.py</code>, <code>core/offload.py</code>, <code>core/dist.py</code>, <code>core/ep.py</code></td><td><code>make test A=2</code> (90 pts) + hidden tests (80 pts)</td></tr>
+<tr><td>Experiments &amp; Post-Training (Ex. 8–9)</td><td><code>results/a2/*.csv</code>, <code>scaling.png</code>, <code>finetune_summary.json</code>, <code>eval_sft.json</code>, <code>reports/a2/*.nsys-rep</code></td><td><code>make test A=2</code> (10 pts)</td></tr>
+<tr><td>Written answers (Questions 1–5)</td><td><code>a2/answers.md</code></td><td>Graded by staff (50 pts)</td></tr>
+</tbody>
+</table>
+<p>Run <code>make handin A=2</code> to package and submit. Do <strong>not</strong> commit or hand in your 13.8 GB post-trained checkpoint (keep it in <code>/scratch/$USER/</code>).</p>
+<p>---</p>
+<h2 id="part-1-single-gpu-sequence-packing-memory-techniques">Part 1: Single-GPU: Sequence Packing &amp; Memory Techniques</h2>
+<h3 id="sequence-packing-and-assistant-only-masked-loss">Sequence Packing and Assistant-Only Masked Loss</h3>
+<p>Real instruction and coding-agent trajectories vary widely in length (roughly 60 to 4,095 tokens in coding_agent_v1). Fixed-length batching pads every conversation to the longest sequence in the batch, wasting over half of all FLOPs on pad tokens. Because <code>models/olmoe/model.py</code> already runs on flat <code>[T]</code> tensors with a <code>Seqs</code> descriptor (<code>cu_seqlens</code>, <code>max_seqlen</code>) and FlashAttention's <code>varlen_attn</code>, we can pack multiple conversations back-to-back into <strong>fixed-size micro-batches of exact length <code>microbatch_tokens</code></strong> (zero-padding only the tiny ~1–3% leftover tail per bin as an isolated segment in <code>Seqs</code> with target = -100). This eliminates ~55% per-sequence padding waste while keeping every micro-batch tensor at a fixed static shape (avoiding <code>torch.compile</code> recompilations and allocator churn). All throughput, MFU, and token-budget metrics count <strong>only real, non-padded tokens</strong> (<code>Batch.real_tokens</code>).</p>
+<p>In supervised post-training (SFT), only assistant tokens (<code>mask == 1</code>) contribute to the cross-entropy loss; system prompts, user messages, and tool outputs (<code>mask == 0</code>) are context only and have their target set to <code>IGNORE_INDEX = -100</code>.</p>
+<blockquote class="exercise" id="exercise-1">
+<p><strong>Exercise 1.</strong> Implement <code>pack_sft(examples, microbatch_tokens, device="cuda")</code> in <code>core/data.py</code>.</p>
+<ul>
+<li>For each <code>SFTExample(tokens, mask, bucket)</code> of length L &gt;= 2, truncate to at most <code>microbatch_tokens</code> input tokens (<code>L' = min(L - 1, microbatch_tokens)</code>), set <code>inputs = tokens[:L']</code> and <code>targets = tokens[1:L'+1]</code>, and mask non-assistant targets with <code>targets[~mask[1:L'+1].bool()] = IGNORE_INDEX</code>.</li>
+<li>Pack sequences into bins whose real input tokens are &lt;= <code>microbatch_tokens</code> (first-fit bin packing reaches &gt;96% efficiency), zero-pad any leftover tail slots to exact length <code>microbatch_tokens</code> (<code>tokens = 0</code>, <code>targets = IGNORE_INDEX</code>, plus a trailing pad segment in <code>Seqs</code>), and return one <code>Batch(..., real_tokens=real)</code> per bin on <code>device</code>.</li>
+<li>Verify with <code>make test A=2 E=1</code>.</li>
+</ul>
+</blockquote>
+<h3 id="exact-gradient-accumulation">Exact Gradient Accumulation</h3>
+<p>When a global batch (32K–128K tokens) exceeds what fits in one micro-batch, we split it into micro-batches, accumulate gradients across micro-batches, and step the optimizer once per global batch.</p>
+<p>In masked SFT, averaging per-micro-batch mean losses is <strong>mathematically wrong</strong> because different micro-batches contain different numbers of supervised assistant tokens (<code>mask == 1</code>). To match a single large batch bit-for-bit, sum each micro-batch's masked cross-entropy loss (<code>reduction="sum"</code>), scale each backward pass by <code>1 / total_supervised_tokens</code> across the global batch, and step the optimizer once.</p>
+<blockquote class="exercise" id="exercise-2">
+<p><strong>Exercise 2.</strong> Implement <code>accumulated_step(model, opt, micro_batches, chunked_head=True)</code> in <code>core/train.py</code>.</p>
+<ul>
+<li>Count <code>total_supervised</code> across all <code>micro_batches</code> (<code>(mb.targets != IGNORE_INDEX).sum()</code>), run forward + backward on each micro-batch scaling the summed loss by <code>1 / total_supervised</code>, step <code>opt</code>, clear grads, and return the exact global mean loss (<code>float</code>).</li>
+<li>Verify exact parity against an unsplit single-batch step (even with unbalanced supervised-token counts) using <code>make test A=2 E=2</code>.</li>
+</ul>
+</blockquote>
+<h3 id="micro-batch-sizing-activation-recomputation-and-chunked-loss">Micro-Batch Sizing, Activation Recomputation, and Chunked Loss</h3>
+<p>Choosing <code>microbatch_tokens</code> trades off <strong>arithmetic intensity</strong> against <strong>activation memory</strong>:</p>
+<ul>
+<li>From Assignment 1, small micro-batches starve the 64 experts (<code>rows_per_expert = T * 8 / 64</code>), leaving expert GEMMs launch-overhead- or memory-bound. Larger micro-batches (8K–16K tokens) push expert GEMMs past the roofline ridge, while saved activations grow linearly with T.</li>
+<li><strong>Activation recomputation</strong> works in tandem with micro-batch sizing: saving only each transformer block's input <code>x</code> during forward and recomputing the block during backward slashes activation memory so you can run larger, compute-bound micro-batches.</li>
+<li>Once block activations are checkpointed, <strong><code>lm_head</code> + FP32 cross-entropy</strong> becomes the single largest memory spike (~4.6 GiB at 8K tokens, ~9.2 GiB at 16K tokens for vocab_size = 50,304). Chunking the final projection and cross-entropy over <code>chunk_size = 2048</code> token slices—computing the exact FP32 loss plus <code>grad_h</code> and accumulated <code>grad_w</code> in one pass per chunk before freeing chunk logits—bounds logit memory to ~0.6 GiB with <strong>zero recomputation</strong> of <code>lm_head</code>.</li>
+</ul>
+<blockquote class="exercise" id="exercise-3">
+<p><strong>Exercise 3.</strong> Implement both activation memory optimizations:</p>
+<ol>
+<li>In <code>Olmoe._run_layer</code> (<code>models/olmoe/model.py</code>), when <code>self.recompute</code> is <code>True</code> and <code>torch.is_grad_enabled()</code>, wrap <code>layer(x, seqs, rope, i)</code> with <code>torch.utils.checkpoint.checkpoint(layer, x, seqs, rope, i, use_reentrant=False)</code>.</li>
+<li>In <code>_ChunkedCrossEntropy.forward</code> (<code>core/train.py</code>), loop over <code>hidden</code> <code>[T, D]</code> in slices of <code>chunk_size</code> under <code>torch.no_grad()</code>, computing <code>F.linear(h_c, weight)</code>, FP32 <code>F.log_softmax</code>, exact masked CE loss, <code>dlogits = (log_p.exp() - one_hot(t_c)) * valid / denom</code>, <code>grad_h[start:end] = dl @ weight</code>, and in-place <code>grad_w.addmm_(dl.T, h_c)</code>—saving only <code>(grad_h, grad_w)</code> for <code>backward</code>.</li>
+<li>Verify numerical parity and &gt;= 2 GiB peak memory savings with <code>make test A=2 E=3</code>.</li>
+</ol>
+</blockquote>
+<h3 id="cpu-optimizer-offloading">CPU Optimizer Offloading</h3>
+<p>Even with recomputation and <code>chunked_lm_loss</code>, 16-layer OLMoE in bf16 needs 51.6 GiB for weights (12.9 GiB), gradients (12.9 GiB), and AdamW moments m, v (25.8 GiB). Moving optimizer state to pinned host RAM leaves only 25.8 GiB of static state on GPU—fitting full 16-layer OLMoE on a single 44.4 GiB L40—with the once-per-step PCIe transfer and CPU AdamW update amortized over larger <code>global_batch_tokens</code>.</p>
+<blockquote class="exercise" id="exercise-4">
+<p><strong>Exercise 4.</strong> Implement <code>CpuOffloadAdamW</code> (<code>__init__</code>, <code>zero_grad</code>, <code>step</code>) in <code>core/offload.py</code>.</p>
+<ul>
+<li>Keep <code>gpu_params</code> on GPU and create pinned CPU shadow parameters owned by a CPU <code>torch.optim.AdamW</code>; expose <code>self.param_groups = self.cpu_opt.param_groups</code>.</li>
+<li>In <code>step()</code>: copy GPU grads D2H into pinned CPU buffers, synchronize, run <code>self.cpu_opt.step()</code>, clear CPU grads, copy updated CPU weights H2D, and synchronize.</li>
+<li>Verify parity with GPU AdamW via <code>make test A=2 E=4</code>.</li>
+</ul>
+</blockquote>
+<p>Run the Part 1 single-GPU sweeps on 1 L40:</p>
+<pre><code class="lang-sh">python a2/bench_memory.py</code></pre>
+<p>This writes <code>results/a2/packing.csv</code>, <code>results/a2/recompute.csv</code> (sweeping <code>microbatch_tokens</code>, <code>recompute</code>, and eager vs. <code>torch.compile</code>, holding <code>chunked_lm_loss</code> fixed), and <code>results/a2/offload.csv</code>.</p>
+<blockquote class="question" id="question-1">
+<p><strong>Question 1.</strong> Answer in <code>a2/answers.md</code> citing numbers from <code>results/a2/</code>:</p>
+<ul>
+<li><strong>(a)</strong> From <code>packing.csv</code>, compare packed vs. naive padded token utilization on coding_agent_v1. How much compute would fixed-length padding waste, and why are flat <code>Seqs</code> + <code>varlen_attn</code> needed to prevent cross-conversation attention leakage?</li>
+<li><strong>(b)</strong> From <code>recompute.csv</code> (holding <code>chunked_lm_loss</code> fixed), explain how <code>microbatch_tokens</code> trades off activation memory against arithmetic intensity (connecting back to A1's roofline), how activation recomputation enables larger micro-batches, and what throughput speedup and memory savings <code>torch.compile(dynamic=True)</code> achieves over eager mode.</li>
+<li><strong>(c)</strong> From <code>offload.csv</code>, explain why full 16-layer OLMoE OOMs on one 44.4 GiB L40 without offloading, how much GPU memory <code>CpuOffloadAdamW</code> saves, and how increasing <code>global_batch_tokens</code> amortizes the fixed per-step offload cost.</li>
+</ul>
+</blockquote>
+<p>---</p>
+<h2 id="part-2-standard-ddp-and-zero-stage-1">Part 2: Standard DDP and ZeRO Stage-1</h2>
+<p>To scale past 1 GPU, we implement two data-parallel strategies and compare them head-to-head:</p>
+<ul>
+<li><strong>Standard DDP (<code>ddp_step</code>):</strong> Runs <code>dist.all_reduce</code> on summed gradients (2(W − 1)/W · Ψ bytes), then every rank steps its own full optimizer over all Ψ parameters. Paired with GPU AdamW, DDP replicates all 25.8 GiB of optimizer state on every GPU (fitting 4-layer OLMoE, but OOMing full 16-layer OLMoE on 44.4 GiB L40s). Paired with <code>CpuOffloadAdamW</code> (<code>--mode ddp_offload</code>), DDP fits full 16-layer OLMoE on 2 GPUs, but still pays the full CPU offload stall on every step.</li>
+<li><strong>ZeRO Stage-1 (<code>Zero1Optimizer</code> + <code>zero1_step</code>):</strong> Packs parameters into contiguous buckets (&lt;= 512 MiB, padded to a multiple of W) whose <code>flat_param</code> is shared zero-copy with <code>p.data</code> and whose 1/W shard view is owned by <code>local_opt</code>. Each step replaces <code>all_reduce</code> with: 1. <code>dist.reduce_scatter_single</code> on gradients ((W − 1)/W · Ψ bytes) → each rank receives the exact summed gradient for only its 1/W shard; 2. local fused AdamW step on only the 1/W shard (W× less optimizer memory — fits 100% on-GPU across 2–4 L40s!); 3. in-place <code>dist.all_gather_single</code> on updated shards ((W − 1)/W · Ψ bytes) → every rank holds the full updated bf16 weights.</li>
+</ul>
+<p>Notice the key systems equivalence: <strong>Standard DDP and ZeRO-1 perform identical math and transfer the exact same total communication volume (2(W − 1)/W · Ψ bytes)</strong>—ZeRO-1 splits <code>all_reduce</code> into <code>reduce_scatter</code> (before AdamW) + <code>all_gather</code> (after AdamW) to cut optimizer memory by W× and eliminate CPU offloading.</p>
+<blockquote class="exercise" id="exercise-5">
+<p><strong>Exercise 5.</strong> Implement <code>ddp_step(model, opt, micro_batches, dp_group=None, ep_group=None, chunked_head=True)</code> in <code>core/dist.py</code>.</p>
+<ul>
+<li>Run <code>_run_fwd_bwd</code>, <code>all_reduce</code> non-expert gradients over world and expert gradients (<code>.moe.w_</code>) over <code>dp_group</code> (when <code>ep_size &gt; 1</code>), step <code>opt</code>, and clear grads.</li>
+<li>Verify exact parity with single-GPU training via <code>make test A=2 E=5</code>.</li>
+</ul>
+</blockquote>
+<blockquote class="exercise" id="exercise-6">
+<p><strong>Exercise 6.</strong> Implement <code>Zero1Optimizer</code> (<code>__init__</code>, <code>zero_grad</code>, <code>reduce_scatter_grads</code>, <code>step</code>) in <code>core/dist.py</code>.</p>
+<ul>
+<li>Pack parameters into zero-copy <code>_Zero1Bucket</code>s (<code>&lt;= bucket_bytes</code>) per replication group so <code>self.local_opt</code> (fused AdamW) owns only the 1/W shard views (<code>[b.shard_param for b in self.buckets]</code>).</li>
+<li>In <code>reduce_scatter_grads()</code>: pack each bucket's <code>p.grad</code> (freeing <code>p.grad = None</code> as you pack to keep peak VRAM low) and call <code>dist.reduce_scatter_single</code>.</li>
+<li>In <code>step()</code>: run <code>self.local_opt.step()</code>, then <code>dist.all_gather_single</code> each updated shard back into <code>flat_param</code>.</li>
+<li>Verify exact parity with <code>ddp_step</code> and 1/W optimizer sharding via <code>make test A=2 E=6</code>.</li>
+</ul>
+</blockquote>
+<p>---</p>
+<h2 id="part-3-expert-parallelism-scaling-and-nsight-diagnosis">Part 3: Expert Parallelism, Scaling, and Nsight Diagnosis</h2>
+<p>In OLMoE-1B-7B, ~94% of parameters live inside the 64 experts. <strong>Expert Parallelism (EP)</strong> shards those experts across <code>ep_size</code> GPUs so each rank stores only 64 / ep_size experts, shrinking per-GPU parameter memory dramatically while replacing end-of-step weight synchronization with per-layer <code>all_to_all</code> token exchanges.</p>
+<p>Your EP implementation is isolated in <strong><code>core/ep.py</code></strong>. <code>MoE</code> in <code>models/olmoe/model.py</code> already shards <code>w_gate</code>, <code>w_up</code>, <code>w_down</code> along dim 0 and runs <code>weights, experts = self.route(x)</code>, then calls <code>ep_experts(...)</code>:</p>
+<ol>
+<li>Sort local <code>(token, slot)</code> assignments by global expert ID (grouping them contiguously by destination EP rank).</li>
+<li>Count tokens per destination EP rank and exchange counts with <code>dist.all_to_all_single</code>.</li>
+<li>Dispatch token activations via differentiable <code>_AllToAll</code> and local expert IDs (<code>sorted_experts % local_E</code>) via <code>dist.all_to_all_single</code>.</li>
+<li>Sort received tokens by local expert ID and run local grouped SwiGLU (<code>torch._grouped_mm</code>), guarding empty ranks (<code>recv_x.shape[0] == 0</code>) so autograd keeps local weights connected.</li>
+<li>Un-sort back to receive order, combine outputs back to originating ranks via <code>_AllToAll</code>, weight by router probabilities, and <code>index_add_</code> into <code>[T, D]</code>.</li>
+</ol>
+<blockquote class="exercise" id="exercise-7">
+<p><strong>Exercise 7.</strong> Implement <code>_AllToAll</code> (<code>forward</code>, <code>backward</code>) and <code>ep_experts</code> in <code>core/ep.py</code>.</p>
+<ul>
+<li>Verify exact forward + backward + optimizer-step parity against single-GPU <code>MoE</code> with <code>make test A=2 E=7</code>.</li>
+</ul>
+</blockquote>
+<h3 id="scaling-benchmarks-and-nsight-systems-traces">Scaling Benchmarks and Nsight Systems Traces</h3>
+<p>All scaling benchmarks keep <code>microbatch_tokens=8192</code>, <code>recompute=True</code>, <code>chunked_lm_loss</code>, and <code>torch.compile=True</code> fixed so every row is an apples-to-apples comparison. Run the four benchmark groups below on a 4-GPU allocation (<code>make gpu-shell GPUS=4</code> or a 4-GPU Slurm batch job), then verify all outputs with <code>make test A=2 E=8</code>.</p>
+<blockquote class="exercise" id="exercise-8a">
+<p><strong>Exercise 8a — DDP vs. ZeRO-1 (4 Layers, 2 GPUs).</strong> Compare standard DDP (<code>all_reduce</code>) against ZeRO-1 (<code>reduce_scatter</code> + <code>all_gather</code>) head-to-head (same communication volume, W× lower optimizer VRAM):</p>
+<pre><code class="lang-sh">torchrun --standalone --nproc_per_node=2 a2/bench_scaling.py --mode ddp      --n-layers 4 --microbatch-tokens 8192 --global-batch-tokens 65536 --csv ddp_vs_zero1.csv
+torchrun --standalone --nproc_per_node=2 a2/bench_scaling.py --mode dp_zero1 --n-layers 4 --microbatch-tokens 8192 --global-batch-tokens 65536 --csv ddp_vs_zero1.csv --append</code></pre>
+</blockquote>
+<blockquote class="exercise" id="exercise-8b">
+<p><strong>Exercise 8b — Full 16-Layer 1 / 2 / 4-GPU Scaling.</strong> Measure per-GPU throughput and peak VRAM across CPU Offload, DDP + CPU Offload, DP + ZeRO-1, Pure EP, and Hybrid DP×EP (<code>global_batch_tokens=131072</code>), and generate <code>results/a2/scaling.png</code>:</p>
+<pre><code class="lang-sh">python a2/bench_scaling.py --mode offload --microbatch-tokens 8192 --global-batch-tokens 131072
+torchrun --standalone --nproc_per_node=2 a2/bench_scaling.py --mode ddp_offload --microbatch-tokens 8192 --global-batch-tokens 131072 --append
+torchrun --standalone --nproc_per_node=2 a2/bench_scaling.py --mode dp_zero1    --microbatch-tokens 8192 --global-batch-tokens 131072 --append
+torchrun --standalone --nproc_per_node=2 a2/bench_scaling.py --mode ep --ep-size 2 --microbatch-tokens 8192 --global-batch-tokens 131072 --append
+torchrun --standalone --nproc_per_node=4 a2/bench_scaling.py --mode dp_zero1    --microbatch-tokens 8192 --global-batch-tokens 131072 --append
+torchrun --standalone --nproc_per_node=4 a2/bench_scaling.py --mode ep --ep-size 4 --microbatch-tokens 8192 --global-batch-tokens 131072 --append
+torchrun --standalone --nproc_per_node=4 a2/bench_scaling.py --mode hybrid --ep-size 2 --microbatch-tokens 8192 --global-batch-tokens 131072 --append
+python a2/bench_scaling.py --plot</code></pre>
+</blockquote>
+<blockquote class="exercise" id="exercise-8c">
+<p><strong>Exercise 8c — Single-MoE Forward (DP=4 vs. EP=4) &amp; EP Load Imbalance.</strong> Sweep a single MoE layer across 64..16,384 tokens/rank (<code>moe_dp_vs_ep.csv</code>, <code>moe_dp_vs_ep.png</code>), then measure how real routing skew slows down 16-layer EP=4 training (a direct follow-up to A1 Question 5):</p>
+<pre><code class="lang-sh"># Single-MoE forward head-to-head: DP=4 vs. EP=4
+torchrun --standalone --nproc_per_node=4 a2/bench_moe_ep.py
+
+# 16-layer EP=4 routing imbalance: uniform (1.00x) vs. pretrained vs. random
+torchrun --standalone --nproc_per_node=4 a2/bench_scaling.py --mode ep --ep-size 4 --routing uniform --microbatch-tokens 8192 --global-batch-tokens 65536 --csv ep_imbalance.csv
+torchrun --standalone --nproc_per_node=4 a2/bench_scaling.py --mode ep --ep-size 4 --pretrained      --microbatch-tokens 8192 --global-batch-tokens 65536 --csv ep_imbalance.csv --append
+torchrun --standalone --nproc_per_node=4 a2/bench_scaling.py --mode ep --ep-size 4                   --microbatch-tokens 8192 --global-batch-tokens 65536 --csv ep_imbalance.csv --append</code></pre>
+</blockquote>
+<blockquote class="exercise" id="exercise-8d">
+<p><strong>Exercise 8d — Multi-GPU Nsight Systems Traces.</strong> Capture three steady-state compiled traces (steps 2–3 via <code>--capture-range=cudaProfilerApi</code>):</p>
+<pre><code class="lang-sh">bash a2/nsys.sh offload  1 --mode offload  --microbatch-tokens 8192 --global-batch-tokens 65536
+bash a2/nsys.sh dp_zero1 4 --mode dp_zero1 --microbatch-tokens 8192 --global-batch-tokens 65536
+bash a2/nsys.sh ep4      4 --mode ep --ep-size 4 --pretrained --microbatch-tokens 8192 --global-batch-tokens 65536</code></pre>
+<p>Copy the three <code>reports/a2/*.nsys-rep</code> files to your laptop, open them in Nsight Systems GUI, and expand <strong>CUDA HW</strong> to inspect GPU compute streams alongside exposed idle/communication stalls. Verify all Exercise 8 outputs with <code>make test A=2 E=8</code>.</p>
+</blockquote>
+<blockquote class="question" id="question-2">
+<p><strong>Question 2.</strong> Using <code>results/a2/ddp_vs_zero1.csv</code>, <code>scaling.csv</code>, and <code>scaling.png</code>:</p>
+<ul>
+<li><strong>(a)</strong> Compare 4-layer Standard DDP (<code>all_reduce</code>) against ZeRO-1 (<code>reduce_scatter_single</code> + <code>all_gather_single</code>) on throughput, total communication volume (2(W − 1)/W · Ψ), and peak GPU memory. Why do they perform identical math and transfer the same number of bytes, yet only ZeRO-1 keeps full 16-layer OLMoE entirely on GPU?</li>
+<li><strong>(b)</strong> Report aggregate tok/s, per-GPU tok/s, per-GPU TFLOP/s, MFU, and peak GPU memory for 1-GPU Offload, 2-GPU DDP + CPU Offload, and 2/4-GPU DP + ZeRO-1. Why does DP + ZeRO-1 outperform DDP + CPU Offload, and what limits scaling efficiency from 2 to 4 GPUs?</li>
+</ul>
+</blockquote>
+<blockquote class="question" id="question-3">
+<p><strong>Question 3.</strong> Using <code>results/a2/moe_dp_vs_ep.csv</code>, <code>moe_dp_vs_ep.png</code>, <code>scaling.csv</code>, <code>ep_imbalance.csv</code>, <code>scaling.png</code>, and your three Nsight Systems traces (<code>offload</code>, <code>dp_zero1</code>, <code>ep4</code>):</p>
+<ul>
+<li><strong>(a)</strong> First examine the single-MoE forward head-to-head (<code>moe_dp_vs_ep.csv</code>, <code>moe_dp_vs_ep.png</code>): why does EP=4 beat DP=4 at small <code>tokens_per_rank</code> (T = 64–256, connecting back to arithmetic intensity and weight streaming from A1), where do the curves cross, and why does DP=4 pull far ahead at T = 4,096–16,384? Then compare full 16-layer training throughput (tok/s, TF/s/gpu) and peak VRAM for DP=4 + ZeRO-1, pure EP=4, and Hybrid DP2×EP2 on 4× PCIe L40s (<code>scaling.csv</code>).</li>
+<li><strong>(b)</strong> <strong>Following up on Assignment 1 Question 5 (EP Load Imbalance):</strong> From <code>results/a2/ep_imbalance.csv</code>, compare EP=4 throughput and measured <code>ep_max_over_mean</code> skew under uniform (1.00× balanced), pretrained (real weights on coding_agent_v1), and random routing. Then open <code>reports/a2/ep4.nsys-rep</code> and expand <strong>CUDA HW across all 4 GPUs</strong>: describe how straggler ranks show up in the multi-GPU timeline (faster ranks finishing <code>experts</code> early and stalling inside <code>ep_combine</code>), and compare the measured slowdown to your A1 Question 5 prediction.</li>
+<li><strong>(c)</strong> <strong>Nsight CUDA HW inefficiency diagnosis:</strong> For each of the three traces (<code>offload</code>, <code>dp_zero1</code>, <code>ep4</code>), estimate the fraction of step time spent in GPU compute vs. exposed idle/offload/communication stalls, identify the root cause in each, and explain how a production trainer hides or eliminates each stall. Under what hardware or workload conditions (NVLink vs. PCIe, larger expert count, or smaller vs. larger <code>global_batch_tokens</code>) does EP beat DP + ZeRO-1?</li>
+</ul>
+</blockquote>
+<p><em>(Optional: once you see where the exposed communication and kernel bottlenecks live in your Nsight traces, you can try pushing your 4-GPU trainer past the 21.4K tok/s baseline on the optional <a href="#optional-leaderboard-challenges">Live Step-Speed Leaderboard</a> at the end of this handout.)</em></p>
+<p>---</p>
+<h2 id="part-4-coding-agent-post-training-and-trace-investigation">Part 4: Coding-Agent Post-Training and Trace Investigation</h2>
+<h3 id="from-base-next-token-predictor-to-multi-turn-coding-agent">From Base Next-Token Predictor to Multi-Turn Coding Agent</h3>
+<p>Our starting weights are <strong>OLMoE-1B-7B-0924 (Base)</strong>—a pretrained language model trained solely for next-token prediction on web and code corpora, with <strong>no instruction tuning, no chat formatting, and no tool-calling training</strong>. When prompted with a chat template or coding-agent task at Step 0, the base model simply continues generating free-form text or hallucinates extra dialogue turns instead of following instructions or stopping cleanly—scoring <strong>0.0%</strong> on Tool Calling, <strong>0.0%</strong> on HumanEval, <strong>0.4%</strong> on MBPP-Sanitized, and <strong>0.0%</strong> on MiniDebug-60.</p>
+<p>In this part, you use your own 4-GPU DP=4 + ZeRO-1 trainer (<code>recompute=True</code>, <code>chunked_lm_loss</code>, <code>torch.compile=True</code>) to perform <strong>supervised post-training (SFT)</strong> that turns this base next-token predictor into a <strong>multi-turn coding agent</strong>. Rather than answering in a single shot, the post-trained model learns to inspect a repository, run tests, read tracebacks, edit buggy files, re-run tests to verify its fix, and terminate cleanly with <code>&lt;|endoftext|&gt;</code> using three workspace tools: <code>read_file</code>, <code>write_file</code>, and <code>run_tests</code>.</p>
+<h3 id="training-data-mix-and-prompt-masking">Training Data Mix and Prompt Masking</h3>
+<p>The shared coding_agent_v1 corpus (120,799 conversations, 102.8M total tokens, 52.6M supervised assistant tokens = 51.1%; median length 632 tokens, p90 1,804, max 4,095) blends four capability buckets drawn from public instruction/code datasets and synthetic pytest debugging trajectories, plus a held-out validation split (1,199 conversations, ~300 per bucket) so <code>a2/finetune.py</code> tracks progress and forgetting per capability:</p>
+<table>
+<thead><tr><th>Bucket</th><th>Examples</th><th>Total Tokens</th><th>Share</th><th>Sources &amp; Role in Mix</th></tr></thead>
+<tbody>
+<tr><td><code>python_coding</code></td><td>46,954</td><td>44.3M</td><td>43.1%</td><td>Code-Feedback, OpenCodeInstruct-Clean — Python synthesis, explanation, and bug fixing</td></tr>
+<tr><td><code>tool_calling</code></td><td>32,810</td><td>23.0M</td><td>22.4%</td><td>xlam-60k, ToolACE, hermes-fc-v1 — strict <code>&lt;tool_call&gt;</code> JSON schema &amp; argument extraction</td></tr>
+<tr><td><code>coding_agent</code></td><td>11,193</td><td>17.8M</td><td>17.3%</td><td>code-act + synthetic single/multi-file pytest trajectories — multi-turn <code>read_file</code> → <code>run_tests</code> → <code>write_file</code> debugging loop</td></tr>
+<tr><td><code>general_instruct</code></td><td>29,842</td><td>17.6M</td><td>17.2%</td><td>tulu-3-sft-mixture — general instruction following to prevent catastrophic forgetting</td></tr>
+</tbody>
+</table>
+<p>Mixing all four buckets is essential: training only on agent trajectories overfits the tool template and degrades general Python fluency, while mixing <code>general_instruct</code> and <code>python_coding</code> preserves broad competence as the model acquires structured tool use.</p>
+<p>Every example is tokenized with the exact OLMoE chat template (<code>&lt;|system|&gt;</code>, <code>&lt;|user|&gt;</code>, <code>&lt;|assistant|&gt;</code>, <code>&lt;|endoftext|&gt;</code>) and XML tool tags (<code>&lt;tools&gt;</code>, <code>&lt;tool_call&gt;</code>, <code>&lt;tool_response&gt;</code>). As implemented in Exercise 1, <strong>only assistant turns and their stop tokens carry <code>mask = 1</code> (supervised)</strong>; system prompts, user messages, and tool outputs carry <code>mask = 0</code> (<code>target = -100</code>, context only):</p>
+<pre><code class="lang-text">[mask=0] &lt;|endoftext|&gt;&lt;|system|&gt;
+[mask=0] You are a mini coding agent... &lt;tools&gt;[{"name":"read_file",...}, {"name":"write_file",...}, {"name":"run_tests",...}]&lt;/tools&gt;
+[mask=0] &lt;|user|&gt;
+[mask=0] The workspace contains files: solution.py, test_solution.py. The test suite is failing. Please fix the bug.
+[mask=0] &lt;|assistant|&gt;
+[mask=1] &lt;tool_call&gt;
+[mask=1] {"name": "run_tests", "arguments": {}}
+[mask=1] &lt;/tool_call&gt;&lt;|endoftext|&gt;
+[mask=0] &lt;|user|&gt;
+[mask=0] &lt;tool_response&gt;
+[mask=0] {"name": "run_tests", "content": "FAILED test_solution.py::test_basic - AssertionError: ..."}
+[mask=0] &lt;/tool_response&gt;
+[mask=0] &lt;|assistant|&gt;
+[mask=1] &lt;tool_call&gt;
+[mask=1] {"name": "read_file", "arguments": {"path": "solution.py"}}
+[mask=1] &lt;/tool_call&gt;&lt;|endoftext|&gt;
+[mask=0] ... (tool response -&gt; write_file edit -&gt; run_tests passes) ...
+[mask=0] &lt;|assistant|&gt;
+[mask=1] Fixed the comparison operator in `solution.py`; all pytest cases now pass.&lt;|endoftext|&gt;</code></pre>
+<h3 id="evaluation-suite-and-benchmarks">Evaluation Suite and Benchmarks</h3>
+<p><code>eval/run_eval.py</code> evaluates exported HuggingFace checkpoints across four benchmarks covering single-turn tool use, single-turn Python coding, and live multi-turn debugging (you will compare full outputs side-by-side across Step-0 Base, Step-0 Instruct, and the Staff 50M Reference in <code>trace_viewer_ref.html</code>):</p>
+<ul>
+<li><strong>Tool Calling (n = 200):</strong> Single-turn structured function calling from held-out hermes-fc, ToolACE, and xlam tasks. Scored on <strong>valid JSON rate</strong>, <strong>tool name accuracy</strong>, and <strong>exact argument match</strong>. - <em>Example:</em> Given <code>&lt;tools&gt;</code> declaring <code>summarize_large_document(model, document, min_length, max_length)</code> and a user query, the model must emit <code>&lt;tool_call&gt;{"name": "summarize_large_document", "arguments": {...}}&lt;/tool_call&gt;</code> with matching types and keys.</li>
+<li><strong>HumanEval (n = 164):</strong> Single-turn Python function completion from a signature and docstring, executed against hidden unit tests in an isolated sandbox (<strong>pass@1</strong>). - <em>Example (<code>HumanEval/0</code>):</em> Given <code>def has_close_elements(numbers: List[float], threshold: float) -&gt; bool:</code> and its docstring, generate a valid body passing <code>check(has_close_elements)</code>.</li>
+<li><strong>MBPP-Sanitized (n = 257):</strong> Self-contained Python functions synthesized from natural-language specifications and verified against pytest assertions (<strong>pass@1</strong>). - <em>Example (<code>task_id = 11</code>):</em> <em>"Write a python function to remove first and last occurrence of a given character from the string."</em> → <code>def remove_Occ(s, ch): ...</code> verified on <code>assert remove_Occ("hello", "l") == "heo"</code>.</li>
+<li><strong>MiniDebug-60 (n = 60, single-file &amp; multi-file):</strong> Live multi-turn interactive debugging in a temporary workspace (max_turns = 6). On each turn the harness executes the model's <code>&lt;tool_call&gt;</code> (<code>read_file</code>, <code>write_file</code>, <code>run_tests</code>), returns real stdout/file contents in <code>&lt;tool_response&gt;</code>, and scores whether the final workspace passes the full pytest suite (<strong>final pass rate</strong> and <strong>avg turns</strong>). - <em>Example (<code>MiniDebug/00</code>):</em> Workspace contains <code>solution.py</code> (seeded with a subtle operator/logic bug) and <code>test_solution.py</code>. The agent runs <code>run_tests</code> to inspect the traceback, calls <code>read_file("solution.py")</code>, patches the bug with <code>write_file</code>, and calls <code>run_tests</code> again to confirm green tests.</li>
+</ul>
+<h3 id="running-post-training-and-trace-investigation">Running Post-Training and Trace Investigation</h3>
+<p><code>a2/finetune.py</code> logs a live table with training loss, aggregate and per-GPU throughput (tok/s, tok/s/g, TF/s/g, MFU%), peak VRAM, ETA, and 4-bucket validation losses (<code>general_instruct</code>, <code>python_coding</code>, <code>tool_calling</code>, <code>coding_agent</code>).</p>
+<p>For the required Part 4 run, post-train for <strong>10M tokens</strong> (~10.7 min on 4× L40s) and run a <strong>~2-minute sanity evaluation</strong> on Tool Calling (<code>--limit 50</code>) to confirm your exported HuggingFace checkpoint loads cleanly in <code>transformers</code> and jumps from 0% → ~95%+ valid JSON / ~55%+ exact match. To avoid long cluster queues before the deadline, full 4-benchmark evaluation traces for <strong>Step-0 Base</strong>, <strong>Step-0 Instruct</strong>, and the <strong>Staff 50M Reference</strong> are pre-built in a single interactive trace viewer (<code>$COS568_ROOT/shared/eval/trace_viewer_ref.html</code>) for Question 5. <em>(You can still run the full 4-benchmark <code>eval/run_eval.py --parallel</code> on your own checkpoint anytime if you wish.)</em></p>
+<blockquote class="exercise" id="exercise-9">
+<p><strong>Exercise 9.</strong> Run 10M-token distributed SFT on 4× L40s (~10.7 min) and verify your exported HuggingFace checkpoint on the 2-minute Tool Calling sanity check:</p>
+<pre><code class="lang-sh">torchrun --standalone --nproc_per_node=4 a2/finetune.py \
+    --target-tokens 10000000 \
+    --microbatch-tokens 8192 \
+    --global-batch-tokens 65536 \
+    --lr 1e-4 \
+    --out-dir /scratch/$USER/olmoe_sft
+
+python eval/run_eval.py \
+    --model /scratch/$USER/olmoe_sft \
+    --benchmarks tool_calling \
+    --limit 50 \
+    --batch-size 24 \
+    --out results/a2/eval_sft.json</code></pre>
+<p>Verify outputs with <code>make test A=2 E=9</code>.</p>
+</blockquote>
+<h4 id="accessing-the-reference-trace-viewer-ui-from-your-laptop">Accessing the Reference Trace Viewer UI from Your Laptop</h4>
+<p><code>$COS568_ROOT/shared/eval/trace_viewer_ref.html</code> is a <strong>single self-contained HTML file (~6.3 MB)</strong> embedding side-by-side prompts, tool calls, file diffs, and pytest outputs for <strong>Step-0 Base</strong>, <strong>Step-0 Instruct</strong>, and the <strong>Staff 50M Reference</strong> across all four benchmarks (Tool Calling, HumanEval, MBPP-Sanitized, MiniDebug-60)—no cluster connection or local server is needed. Copy it to your laptop with <code>scp</code> and open it directly in any browser:</p>
+<pre><code class="lang-sh">scp &lt;netid&gt;@neuronic.cs.princeton.edu:/n/fs/cos568/shared/eval/trace_viewer_ref.html .
+open trace_viewer_ref.html      # macOS (Linux: xdg-open trace_viewer_ref.html; Windows: double-click)</code></pre>
+<blockquote class="question" id="question-4">
+<p><strong>Question 4.</strong> Using <code>results/a2/finetune_log.jsonl</code>, <code>finetune_summary.json</code>, and <code>eval_sft.json</code>:</p>
+<ul>
+<li><strong>(a)</strong> Report wall-clock training time, tokens trained, average throughput (tok/s, per-GPU TFLOP/s, MFU%), and Step-0 vs. Final validation losses across all four buckets (<code>general_instruct</code>, <code>python_coding</code>, <code>tool_calling</code>, <code>coding_agent</code>). Which buckets improved most, which barely moved or regressed, and why?</li>
+<li><strong>(b)</strong> Report your 10M Tool Calling sanity-eval scores (<code>valid_json_rate</code>, <code>tool_name_acc</code>, <code>exact_match_acc</code>) alongside the Step-0 Base, Step-0 Instruct, and Staff 50M Reference table in <code>a2/answers.md</code>, and explain why OLMoE-1B-7B-Instruct lags on Tool Calling and MiniDebug-60 while leading on HumanEval.</li>
+</ul>
+</blockquote>
+<blockquote class="question" id="question-5">
+<p><strong>Question 5.</strong> Open the pre-built 3-way <strong>Staff Reference Trace Viewer</strong> (<code>trace_viewer_ref.html</code>) comparing Step-0 Base, Step-0 Instruct, and Staff 50M SFT:</p>
+<ul>
+<li><strong>(a)</strong> Pick one passing multi-file MiniDebug-60 task (cite its exact <code>task_id</code>) where Base and Instruct fail and the post-trained model succeeds. Trace the tools it called, how it localized the bug across files, and why Base/Instruct failed.</li>
+<li><strong>(b)</strong> Pick one failing MiniDebug-60 task (cite its exact <code>task_id</code>) and diagnose the concrete failure pattern (e.g., bad edit/indentation, repeated tool-call loop, hitting max_turns = 6, wrong hypothesis).</li>
+<li><strong>(c)</strong> Pick one failing HumanEval or Tool Calling task (cite its exact <code>task_id</code>) where Instruct beats the post-trained model (or both fail), and propose one concrete systems, data-mix, optimizer, or hyperparameter change you would test in the <a href="#optional-leaderboard-challenges">Optional Leaderboard Challenges</a>.</li>
+<li><strong>(d) Benchmark &amp; Evaluation Critique:</strong> Not every marked "failure" is actually the model's fault—inspecting traces often exposes flaws in the benchmark or grader itself. Find one failing task in <code>trace_viewer_ref.html</code> (cite its exact <code>task_id</code>) where the post-trained model's output is actually <strong>reasonable or arguably correct</strong>, yet gets marked wrong (for example, an underspecified prompt whose reference assumes an arbitrary parameter value/range, or brittle exact-match grading of equivalent arguments/formatting). Explain why the benchmark penalized a sensible response and how you would fix the prompt or evaluation rubric.</li>
+</ul>
+</blockquote>
+<p>---</p>
+<h2 id="optional-leaderboard-challenges">Optional Leaderboard Challenges</h2>
+<p>This section is <strong>entirely optional and ungraded (0 points)</strong>—it does not affect your Assignment 2 grade in any way. If you want to push your distributed systems or post-training ideas further for fun and bragging rights, we host <strong>two staff-verified leaderboards</strong> on clean 4× NVIDIA L40 nodes:</p>
+<ol>
+<li><strong>Track 1 — Live Step-Speed Leaderboard (updated continuously while A2 is open):</strong> Course staff automatically enqueues and runs your <code>a2/challenge_speed.sh</code> (<strong>1 warmup step + 3 timed steps</strong>, reporting the <strong>median</strong> of the 3 timed steps; <strong>~1–1.5 min</strong> total wall-clock per submission including startup, data packing, weight init, and <code>torch.compile</code>), ranks aggregate tok/s and TF/s/gpu alongside <strong>Peak GPU memory (max across GPUs)</strong> and <strong>Peak Host RAM (aggregate across processes)</strong>, and writes your verified metrics and log directly back to your course directory.</li>
+<li><strong>Track 2 — Post-Deadline 20-Minute Coding-Agent Challenge (run offline after deadline):</strong> After the deadline, staff runs your <code>a2/challenge.sh &lt;out_ckpt_dir&gt;</code> with a hard <strong>20-minute wall-clock cap</strong> on 4× L40s and evaluates your exported HuggingFace checkpoint across all four benchmarks (MiniDebug-60, Tool Calling, MBPP-Sanitized, HumanEval).</li>
+</ol>
+<h3 id="rules-freedom">Rules &amp; Freedom</h3>
+<ul>
+<li><strong>Track 1 (Live Step-Speed) — full-parameter AdamW required:</strong> To keep throughput comparisons apples-to-apples (same mathematical work per step), Track 1 must train full 16-layer OLMoE-1B-7B on real coding_agent_v1 data (<code>global_batch_tokens=131,072</code>, counting <strong>only real non-padded tokens</strong>) using <strong>full-parameter AdamW</strong> (two moment states + weight update across all parameters; no SGD, Adafactor, Muon, LoRA, or parameter freezing). Any <strong>systems or framework optimization</strong> is fair game: custom Triton/CUDA kernels (fused MoE, RMSNorm, RoPE, SwiGLU), overlapped ZeRO-1/EP communication, <strong>PyTorch FSDP2</strong>, <strong>DeepSpeed</strong>, <code>torch.compile</code>, etc.</li>
+<li><strong>Track 2 (20-Minute Coding-Agent Challenge) — any optimizer or framework allowed:</strong> Must initialize from <code>$OLMOE_WEIGHTS</code> (OLMoE-1B-7B-0924 Base), train only on <code>$COS568_DATA_DIR</code> (coding_agent_v1), and finish within the <strong>20-minute wall-clock cap</strong> on 4× L40s. <strong>Everything else is fair game</strong> for maximum creativity: <strong>any optimizer</strong> (AdamW, Muon, Adafactor, Shampoo, custom optimizers, LoRA or full SFT), custom hyperparameters and LR schedules, custom data-bucket sampling or curriculum, custom Triton/CUDA kernels, comm/compute overlap, <strong>PyTorch FSDP2</strong>, <strong>DeepSpeed</strong>, etc.</li>
+</ul>
+<h3 id="required-execution-api-what-staff-runs">Required Execution API (What Staff Runs)</h3>
+<p>So our automated runner can execute your code cleanly on a fresh 4× L40 node, your entry-point script must obey the exact contract below. Both scripts are launched from your <strong>repository root</strong> with <code>setup/env.sh</code> already sourced (<code>$OLMOE_WEIGHTS</code>, <code>$COS568_DATA_DIR</code>, <code>$COS568_ROOT</code>, <code>$CHALLENGE_ENV_DIR</code>, and <code>$CHALLENGE_PKGS</code> set). Place any extra source files under <code>a2/challenge/</code> (do not break Exercises 1–7 in <code>core/</code> or <code>models/</code>).</p>
+<ul>
+<li><strong>Using custom Python packages (e.g., DeepSpeed, Liger Kernel, einops, bitsandbytes):</strong> Compute nodes have no internet access, so <code>pip install</code> inside your script will fail. Instead, pre-install extra packages once on the <strong>login node</strong> into your group-readable course directory (<code>$COS568_HOME</code>, outside your 16 GB home quota)—either lightweight packages via <code>uv pip install --target "$COS568_HOME/challenge_pkgs" &lt;pkg&gt;</code> or a full standalone venv at <code>$COS568_HOME/envs/challenge</code> (<code>uv venv "$COS568_HOME/envs/challenge"</code>). Our staff runner passes <code>$CHALLENGE_PKGS</code> and <code>$CHALLENGE_ENV_DIR</code> pointing at your course directory, and the starter <code>challenge_speed.sh</code> / <code>challenge.sh</code> scripts automatically activate them offline!</li>
+</ul>
+<table>
+<thead><tr><th>Contract Item</th><th>Track 1: <code>a2/challenge_speed.sh</code></th><th>Track 2: <code>a2/challenge.sh</code></th></tr></thead>
+<tbody>
+<tr><td><strong>Staff command</strong></td><td><code>bash a2/challenge_speed.sh &lt;out_csv_path&gt;</code></td><td><code>bash a2/challenge.sh &lt;out_ckpt_dir&gt;</code></td></tr>
+<tr><td><strong>Hardware &amp; timeout</strong></td><td>4× NVIDIA L40 · <strong>5-minute</strong> hard kill (~1–1.5 min typical)</td><td>4× NVIDIA L40 · <strong>20-minute</strong> training cap (21-min hard kill)</td></tr>
+<tr><td><strong>Optimizer rule</strong></td><td>Full-parameter <strong>AdamW</strong> required</td><td><strong>Any optimizer</strong> allowed (AdamW, Muon, Adafactor, LoRA, etc.)</td></tr>
+<tr><td><strong>Required output at <code>$1</code></strong></td><td>CSV file at <code>$1</code> with header &amp; ≥1 row containing:&lt;br&gt;<code>tok_per_s, tok_per_s_per_gpu, tflops_per_gpu, mfu, peak_gib, step_s</code> <em>(last row is scored; <code>step_s</code> = median of 3 timed steps after 1 warmup)</em></td><td>Valid HuggingFace OLMoE checkpoint directory at <code>$1</code> (<code>config.json</code>, model <code>.safetensors</code>, tokenizer files) loadable by <code>AutoModelForCausalLM.from_pretrained("$1")</code></td></tr>
+<tr><td><strong>Memory tracking</strong></td><td>Staff records <strong>Peak GPU (max across GPUs)</strong> &amp; <strong>Peak Host RAM (aggregate across all processes)</strong> automatically (also read from <code>peak_gib</code>, <code>peak_host_gib</code> in CSV)</td><td>Staff records <strong>Peak GPU (max across GPUs)</strong> &amp; <strong>Peak Host RAM (aggregate across all processes)</strong> automatically; optionally write <code>results/a2/finetune_summary.json</code> (<code>tokens_seen</code>, <code>avg_tok_per_s</code>, <code>avg_tflops_per_gpu</code>, <code>peak_gib</code>, <code>peak_host_gib</code>, <code>val_final</code>)</td></tr>
+<tr><td><strong>Pre-deadline admission check</strong></td><td>Built in via <code>make submit-speed</code> (~1 min)</td><td>Staff runs <code>CHALLENGE_SMOKE=1 bash a2/challenge.sh &lt;tmp_ckpt_dir&gt;</code> (4-min kill; run 1–2 steps &amp; export HF checkpoint to <code>$1</code>) and verifies <code>transformers</code> load + generate</td></tr>
+<tr><td><strong>Starter template</strong></td><td>Included at <code>a2/challenge_speed.sh</code> (runs <code>a2/bench_scaling.py --warmup 1 --iters 3</code>)</td><td>Included at <code>a2/challenge.sh</code> (runs <code>a2/finetune.py --time-limit-min 20</code>, or <code>--max-steps 2 --skip-val</code> when <code>CHALLENGE_SMOKE=1</code>)</td></tr>
+</tbody>
+</table>
+<h3 id="staff-reference-recipes-baselines-4-nvidia-l40">Staff Reference Recipes &amp; Baselines (4× NVIDIA L40)</h3>
+<p>All reference numbers below use our un-overlapped pure-PyTorch BF16 DP=4 + ZeRO-1 trainer with AdamW (<code>mb=8192</code>, <code>recompute=True</code>, <code>chunked_lm_loss</code>, lr = 1e-4 cosine to 1e-5, 5% warmup, shuffled coding_agent_v1):</p>
+<table>
+<thead><tr><th>Reference Run</th><th>Recipe (gtok, compile)</th><th>Train Time</th><th>Val Mean</th><th>Tool Calling (JSON / Name / Exact)</th><th>HumanEval</th><th>MBPP</th><th>MiniDebug-60</th></tr></thead>
+<tbody>
+<tr><td><strong>Step-0 Base</strong></td><td>OLMoE-1B-7B-0924 (pretrained)</td><td>—</td><td>0.872</td><td>0.0 / 0.0 / 0.0%</td><td>0.0%</td><td>0.4%</td><td>0.0%</td></tr>
+<tr><td><strong>Step-0 Instruct</strong></td><td>OLMoE-1B-7B-0924-Instruct</td><td>—</td><td>—</td><td>49.0 / 34.0 / 16.0%</td><td>40.2%</td><td>35.0%</td><td>0.0%</td></tr>
+<tr><td><strong>Staff 10M</strong></td><td>10M tok, gtok=64K, compile=True</td><td>10.7 min</td><td>0.618</td><td>97.5 / 69.5 / 55.5%</td><td>16.5%</td><td>30.0%</td><td>38.3%</td></tr>
+<tr><td><strong>Staff 25M</strong></td><td>25M tok, gtok=64K, compile=True</td><td>26.3 min</td><td>0.594</td><td>99.5 / 71.0 / 58.5%</td><td>18.9%</td><td>33.5%</td><td>53.3%</td></tr>
+<tr><td><strong>Staff 50M Ref</strong></td><td>50M tok, gtok=128K, eager</td><td>47.6 min</td><td>0.566</td><td>99.0 / 70.0 / 58.0%</td><td>23.8%</td><td>40.1%</td><td>68.3%</td></tr>
+</tbody>
+</table>
+<p><em>(On Track 1, our un-overlapped compiled DP=4 + ZeRO-1 baseline reaches <strong>21,414 tok/s</strong> / <strong>38.8 TF/s/gpu</strong> / <strong>6.08 s</strong> median step, which covers ~25–27M tokens in 20 minutes; overlapping ZeRO-1 communication, fusing MoE/norm kernels, or experimenting with Track 2 optimizers, hyperparameters, and data mix can push well past these targets!)</em></p>
+<h3 id="how-to-submit-and-check-your-results">How to Submit and Check Your Results</h3>
+<h4 id="track-1-live-step-speed-leaderboard-during-a2">Track 1 — Live Step-Speed Leaderboard (During A2)</h4>
+<ol>
+<li>Edit <code>a2/challenge_speed.sh</code> (putting any extra kernels or modules under <code>a2/challenge/</code>).</li>
+<li><p>Test locally on 4× L40 (~1–1.5 min total including startup/compile, 1 warmup + 3 timed steps):</p>
+<pre><code class="lang-sh">bash a2/challenge_speed.sh results/a2/speed_bench.csv</code></pre></li>
+<li><p>Submit to the automated staff queue with a <strong>submission name</strong> (<code>NAME=...</code>). Pass <code>PRIVATE=1</code> if you want course staff to run your code and return your verified numbers <strong>without showing your entry on the public leaderboard</strong>:</p>
+<pre><code class="lang-sh">make submit-speed NAME="overlapped-zero1"              # public entry on live leaderboard
+make submit-speed NAME="fsdp2-test" PRIVATE=1          # verified privately, hidden from public board</code></pre>
+<p><em>(Set your display nickname via <code>HANDLE="myname"</code> or the <code>Leaderboard Handle:</code> line in <code>a2/answers.md</code>; leave blank for an anonymous ID.)</em></p></li>
+<li><p>Course staff's automated 4× L40 runner periodically picks up new submissions, updates the live leaderboard, and writes your verified metrics and full output log back to your course directory. Check your queue status, verified metrics, and history of past named runs anytime with:</p>
+<pre><code class="lang-sh">make leaderboard-status</code></pre></li>
+</ol>
+<h4 id="track-2-post-deadline-20-minute-coding-agent-challenge">Track 2 — Post-Deadline 20-Minute Coding-Agent Challenge</h4>
+<ol>
+<li><p>Edit <code>a2/challenge.sh</code> (must export a valid HuggingFace checkpoint to <code>$1</code> within 20 minutes, and run a fast 1–2 step smoke export when <code>CHALLENGE_SMOKE=1</code>). Test locally on 4× L40:</p>
+<pre><code class="lang-sh">CHALLENGE_SMOKE=1 bash a2/challenge.sh /scratch/$USER/test_smoke   # brief smoke check (~1 min)
+bash a2/challenge.sh /scratch/$USER/test_challenge                 # full 20-min run</code></pre></li>
+<li><p><strong>Pre-Deadline Admission Check (recommended before the deadline):</strong> Confirm that your script, any custom packages in <code>$COS568_HOME/challenge_pkgs</code> or <code>$COS568_HOME/envs/challenge</code>, and exported HuggingFace checkpoint run cleanly on staff's exact offline 4× L40 runner:</p>
+<pre><code class="lang-sh">make check-challenge          # queues a brief CHALLENGE_SMOKE=1 + HF load/generate check
+make leaderboard-status       # shows PASS (ADMITTED) or FAILED + full traceback</code></pre></li>
+<li>Set <code>Leaderboard Handle:</code> in <code>a2/answers.md</code> (blank for an anonymous ID, or <code>opt-out</code> to receive verified results privately without appearing on the public board) and run <code>make handin A=2</code> before the deadline (which packages <code>a2/challenge.sh</code> and <code>a2/challenge/**</code> alongside your assignment). Staff runs submitted entries offline after the deadline, evaluates exported checkpoints with <code>eval/run_eval.py --parallel</code>, and writes verified 4-benchmark scores back to your course directory.</li>
+</ol>
+</div>
+</div>
+</div>
+</body>
+</html>
